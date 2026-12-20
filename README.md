@@ -11,7 +11,7 @@
 | 05 通道剪枝 | `prune` | 500 张干净训练图计算 layer4 响应，按有符号均值升序遮蔽 114 个通道，Seed 1、2 复核 |
 | 06 NAD | `nad` | 500 张干净训练图、干净 Seed 0 教师、官方测试集评估 |
 
-## 安装与数据
+## 1. 安装环境
 
 推荐 Python 3.11。从仓库根目录运行。
 
@@ -22,11 +22,53 @@ python -m pip install -r requirements.txt
 python -m gtsrb --help
 ```
 
-- 把项目使用的 GTSRB 训练图解压到 `data/gtsrb/GTSRB/Training/00000/` 等类别目录。文件名使用 `gtsrb/split_seed0.json` 的 26,640 张原始 PPM 清单，按固定顺序取 23,976 张训练图和 2,664 张验证图。可用每个命令的 `--data` 指定其他根目录。
-- NAD 使用 torchvision 的 GTSRB 官方测试集，共 12,630 张。可运行 `python -c 'from torchvision.datasets import GTSRB; GTSRB("data", split="test", download=True)'` 下载并解压测试图和标签。
-- 默认自动选择 CUDA 或 CPU。用 `--device cpu` 或 `--device cuda:0` 改写。原服务器权重可作为输入。对可信的原 BackdoorBench `attack_result.pt` 添加 `--legacy`，因为它包含 PyTorch pickle 数据。
+默认自动选择 CUDA 或 CPU。可给实验命令追加 `--device cpu` 或 `--device cuda:0`。从头完成多种子训练建议使用 CUDA。
 
-## 运行
+## 2. 下载或放置数据
+
+从仓库根目录运行。第一条下载训练图，第二条下载官方测试图及标签。只跑基线、JPEG、Grad-CAM 和剪枝时，准备训练图即可。NAD 还需要官方测试集。
+
+```bash
+python -c 'from torchvision.datasets import GTSRB; GTSRB("data", split="train", download=True)'
+python -c 'from torchvision.datasets import GTSRB; GTSRB("data", split="test", download=True)'
+```
+
+已有原项目训练图或官方压缩包时，也可以直接复制或解压到以下目录。避免解压后多套一层 `GTSRB`。
+
+```text
+data/
+└── gtsrb/
+    ├── GTSRB/
+    │   ├── Training/
+    │   │   ├── 00000/00004_00020.ppm
+    │   │   └── …                  # 其余类别目录与 PPM 原图
+    │   └── Final_Test/Images/     # 官方测试图
+    └── GT-final_test.csv          # 官方测试标签
+```
+
+`gtsrb/split_seed0.json` 从训练原图中固定选取 23,976 张训练图和 2,664 张验证图。不同训练种子使用同一份划分。完整重跑前，运行以下命令检查清单所列图像及测试集。如果只准备了训练图，省略最后三行测试集检查即可。
+
+```bash
+python - <<'PY_CHECK'
+from gtsrb.data import official_test, split_samples
+
+training, validation = split_samples("data")
+missing = [path for path, _ in training + validation if not path.is_file()]
+if missing:
+    raise SystemExit(f"清单中缺少 {len(missing)} 张图，首个缺失文件为 {missing[0]}")
+print(f"训练集 {len(training):,} 张，验证集 {len(validation):,} 张")
+
+test = official_test("data")
+assert len(test) == 12_630, f"测试集样本数不符：{len(test)}"
+print(f"官方测试集 {len(test):,} 张")
+PY_CHECK
+```
+
+数据放在其他位置时，将下载和检查命令中的 `data` 换成对应根目录，并给实验命令追加 `--data /实际路径`。这个路径应指向包含 `gtsrb/` 的目录。
+
+## 3. 从头重跑 PPT 实验
+
+按下列顺序执行。训练会生成后续步骤所需的权重，评估、剪枝和 NAD 结果写入 `runs/*.csv`，Grad-CAM 写入 `runs/gradcam-411.png`。重新训练时可指定一个新的输出文件路径，训练命令会拒绝覆盖现有权重。
 
 ```bash
 # 训练时用相同的固定数据划分，运行种子可选 0、1、2。
@@ -60,7 +102,25 @@ for seed in 0 1 2; do
     --teacher runs/clean-0.pth --output "runs/nad-$seed.csv"
 done
 
-# 直接用报告的历史计数重算幻灯片数值，只需 Python 标准库。
+```
+
+## 4. 用服务器原权重重跑评估
+
+把可信的原始权重复制到本地后，可跳过第 3 节的训练命令。下面以服务器的常规分散标记 Seed 0 为例，将 `/path/to/` 换成权重的实际位置。其他评估命令也可替换对应 checkpoint 路径。
+
+```bash
+python -m gtsrb evaluate \
+  --checkpoint /path/to/edge008_seed0_50ep/attack_result.pt \
+  --legacy --trigger edge --output runs/jpeg-edge-original-0.csv
+```
+
+`--legacy` 用于可信的 BackdoorBench `attack_result.pt`。本仓库训练命令保存的 `.pth` 直接读取即可。NAD 的 `--teacher` 可直接使用原干净模型的 `clean_model.pth`。
+
+## 5. 重算 PPT 历史结果
+
+以下命令直接汇总 `reference/` 的历史 CSV，只需 Python 标准库。
+
+```bash
 python summarize.py
 ```
 
