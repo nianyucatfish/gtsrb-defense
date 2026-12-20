@@ -1,0 +1,5 @@
+model,seed,pruned,n,non_target,correct,hits,false0
+adaptive,1,0,2664,2649,2653,2113,9
+adaptive,1,114,2664,2649,2658,1875,0
+adaptive,2,0,2664,2649,2655,2092,8
+adaptive,2,114,2664,2649,2655,1826,0

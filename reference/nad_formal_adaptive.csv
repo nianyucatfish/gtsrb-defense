@@ -1,0 +1,7 @@
+model,seed,condition,total,non_target,correct,hits,false0
+adaptive,0,before,12630,12570,12171,9869,191
+adaptive,0,NAD,12630,12570,12298,2466,12
+adaptive,1,before,12630,12570,12192,10441,189
+adaptive,1,NAD,12630,12570,12181,4253,39
+adaptive,2,before,12630,12570,12114,10345,242
+adaptive,2,NAD,12630,12570,12212,2641,13
