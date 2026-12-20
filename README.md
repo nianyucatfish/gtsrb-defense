@@ -125,9 +125,3 @@ python summarize.py
 ```
 
 CA 是无标记输入的分类准确率。ASR 与干净输入目标类误判率均以真实类别非 0 的样本为分母。CSV 同时提供计数和 0–1 比例。历史结果汇总显示百分比或百分点。
-
-## 来源与复现范围
-
-- `gtsrb/model.py` 沿用远程工程里的 BackdoorBench PreActResNet-18 定义及许可证。分散标记坐标、JPEG 顺序、Grad-CAM 层和 NAD 损失沿用远程脚本。
-- 训练从 BackdoorBench 通用流程整理为 GTSRB 专用入口。通道排序和固定 114 通道的复核根据远程脚本与结果表重建；Seed 0 在 CA 下降不超过 1 个百分点的范围内选择 ASR 最低的设置，历史扫描计数在 `reference/pruning_adaptive_seed0.csv`。历史 NAD Seed 0 取自原先保存的修复权重，可用 `--repaired-checkpoint` 评估；上面的循环用统一配方重新修复三个种子。
-- `reference/` 使用结题材料中保存的历史计数。重新训练或修复的数值受设备、库版本以及重新整理后的训练流程影响。
