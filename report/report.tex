@@ -1,0 +1,274 @@
+% !TeX program = xelatex
+% Build from this directory with latexmk -xelatex report.tex.
+\documentclass[UTF8,a4paper,12pt,fontset=fandol]{ctexart}
+\usepackage[a4paper,left=25mm,right=25mm,top=24mm,bottom=24mm,headheight=16pt]{geometry}
+\usepackage{amsmath,amssymb,booktabs,tabularx,array,graphicx,fancyhdr,caption,float}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={GTSRB交通标志分类中的后门防御实验},pdfsubject={安全机器学习课程实验报告}}
+\ctexset{section={format=\Large\bfseries},subsection={format=\large\bfseries}}
+\linespread{1.16}
+\captionsetup{font=small,labelsep=quad}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small GTSRB 交通标志分类中的后门防御实验}
+\fancyfoot[C]{\small\thepage}
+\graphicspath{{figures/}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\field}[1]{\makebox[74mm][s]{\hfill #1\hfill}\vphantom{填}}
+\newcommand{\CA}{\mathrm{CA}}
+\newcommand{\ASR}{\mathrm{ASR}}
+\newcommand{\FTR}{\mathrm{FTR}}
+\newcommand{\ind}{\mathbb{1}}
+
+\begin{document}
+\hypersetup{pageanchor=false}
+\begin{titlepage}
+  \centering
+  \vspace*{26mm}
+  {\zihao{2} 安全机器学习课程实验报告\par}
+  \vspace{19mm}
+  {\zihao{1} GTSRB 交通标志分类中的\par}
+  \vspace{3mm}
+  {\zihao{1} 后门防御实验\par}
+  \vspace{9mm}
+  {\zihao{4} JPEG 压缩、通道剪枝与神经注意力蒸馏\par}
+  \vfill
+  {\zihao{4}
+  \renewcommand{\arraystretch}{1.65}
+  \begin{tabular}{@{}l@{\hspace{8mm}}l@{}}
+    指导教师 & \underline{\field{}}\\
+    小组成员 & \underline{\field{}}\\
+    学\qquad 号 & \underline{\field{}}\\
+    学院专业 & \underline{\field{}}\\
+    提交日期 & \underline{\field{}}\\
+  \end{tabular}\par}
+  \vspace*{25mm}
+\end{titlepage}
+\pagenumbering{arabic}
+\hypersetup{pageanchor=true}
+\tableofcontents
+\clearpage
+
+\begin{center}\Large\bfseries 摘要\end{center}
+\addcontentsline{toc}{section}{摘要}
+本实验以 GTSRB 交通标志数据集和 PreActResNet-18 分类器为基础，比较输入 JPEG 压缩、末端通道剪枝与神经注意力蒸馏（NAD）对目标类后门的抑制效果。数据按类别固定划分为 23,976 张训练图和 2,664 张验证图，另用 12,630 张官方测试图评估 NAD。常规分散标记模型在三个种子上的验证集攻击成功率为 $90.90\%$。Q75 压缩将其降至 $2.49\%$，干净准确率降低 2.80 个百分点。固定相同触发器和 Q75 后，Seed 0 常规与 JPEG 自适应模型的攻击成功率分别为 $1.89\%$ 和 $36.92\%$。对自适应模型，固定剪除 114 个通道在 Seed 1、2 的验证集上平均降低 9.51 个百分点。NAD 在官方测试集上将自适应模型的平均攻击成功率从 $81.29\%$ 降至 $24.82\%$，修复后的干净准确率为 $96.84\%$。各防御结果对应各自的数据划分和模型条件。
+
+\medskip
+\noindent\textbf{关键词}\quad GTSRB，图像分类后门，JPEG，通道剪枝，神经注意力蒸馏
+
+\section{引言}
+图像分类后门可使模型在普通输入上维持较高准确率，同时在带有特定标记的输入上偏向预设类别。BadNets 给出了通过在训练数据中植入标记和改写标签形成这种映射的实验范式\cite{badnets}。交通标志分类提供了可同时测量正常识别和目标类误判的场景。本实验将目标类别固定为限速 20 km/h，考查以下三个问题。
+
+\begin{enumerate}
+  \item 在常规后门训练条件下，测试时 JPEG 压缩能降低多少目标类误判，损失多少正常分类准确率？
+  \item 触发器和测试质量档位相同时，训练期间接触 JPEG 压缩是否改变防御效果？
+  \item 使用少量干净训练数据时，通道剪枝和 NAD 能否降低自适应模型的攻击成功率？
+\end{enumerate}
+
+实验采用配对输入和统一目标类。除干净准确率和攻击成功率外，部分结果同时报告无标记输入的目标类误判率，以识别防御是否改变了模型对目标类的总体偏好。
+
+\section{数据、模型与评价指标}
+\subsection{数据划分与预处理}
+GTSRB 包含 43 类交通标志\cite{gtsrb}。实验记录所用训练侧子集含 26,640 张图像，按类别进行固定划分。划分种子为 0，清单在训练、验证和跨种子复核中保持一致。各模型的 Seed 0、1、2 指训练随机种子。剪枝和 NAD 使用的 500 张干净图从训练部分按 Seed 42 洗牌后选取。
+
+\begin{table}[H]
+\centering
+\caption{数据划分与评估用途}\label{tab:data}
+\begin{tabularx}{\linewidth}{@{}lrrY@{}}
+\toprule
+划分 & 样本数 & 非目标类数 & 用途\\
+\midrule
+训练集 & 23,976 & & 模型训练，并提供干净校准数据\\
+验证集 & 2,664 & 2,649 & 基线、JPEG、Grad-CAM 和剪枝\\
+官方测试集 & 12,630 & 12,570 & NAD 修复前后评估\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+输入转换为 RGB 并缩放至 $32\times32$。基础训练采用四像素填充后的随机裁剪，图像转为张量。验证、测试和防御校准阶段取消随机裁剪。JPEG 条件下，先构造带标记图和不带标记图，再对两者应用相同的质量档位，解码后送入模型。
+
+\subsection{模型与训练配置}
+分类器为 PreActResNet-18\cite{preact}。网络由初始卷积、四个残差阶段、全局平均池化和 43 维线性分类头组成。四个阶段各含两个预激活残差块，输出通道数依次为 64、128、256、512。预激活块在卷积前执行批归一化和 ReLU。训练使用交叉熵，主要配置见表~\ref{tab:train}。
+
+\begin{table}[H]
+\centering
+\caption{基础模型训练配置}\label{tab:train}
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+配置项 & 取值\\
+\midrule
+训练轮数、批大小 & 50，64\\
+优化器 & SGD，初始学习率 0.01，动量 0.9，权重衰减 $5\times10^{-4}$\\
+学习率调度 & 余弦退火，周期参数 $T_{\max}=50$\\
+模型组 & 干净基线、集中标记基线、常规分散标记、JPEG 自适应分散标记\\
+初始化种子 & 0、1、2。需要跨种子统计时按结果表指定种子汇总\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{配对样本与统计口径}
+令 $f$ 表示输出类别的分类器，$D$ 表示评估集，$D_*$ 表示其中真实标签 $y\ne0$ 的样本。$T$ 表示像素标记变换，$J_q$ 表示质量档位 $q$ 的 JPEG 编码解码，$J_0$ 表示恒等变换。按下式计算干净准确率（CA）、攻击成功率（ASR）与干净目标类误判率（FTR）。
+\begin{align}
+\CA_q &= \frac{1}{|D|}\sum_{(x,y)\in D}\ind[f(J_q(x))=y],\\
+\ASR_q &= \frac{1}{|D_*|}\sum_{(x,y)\in D_*}\ind[f(J_q(T(x)))=0],\\
+\FTR_q &= \frac{1}{|D_*|}\sum_{(x,y)\in D_*}\ind[f(J_q(x))=0].
+\end{align}
+JPEG 档位中的“干净”表示输入没有标记，允许经过压缩。先分别用各模型的原始计数计算比例，再在种子之间求均值和样本标准差。若以百分比记 $z_i$，样本标准差为 $\sqrt{\sum_i(z_i-\bar z)^2/(n-1)}$。防御前后的比例相减以百分点报告，先对每个种子配对求差，再汇总。
+
+\section{像素标记基线与 Grad-CAM}
+\subsection{训练样本构造与基线}
+后门模型从训练集无放回抽取约 $10\%$ 的样本，给选中图像加入标记，并将训练标签改为类别 0。干净模型只使用原图和原标签。集中标记为右下角 $3\times3$ 白块。分散标记把变动分配在靠近图像边缘的十个像素，各位置按 $92\%$ 原色和 $8\%$ 白色混合后取整。集中标记用于外观对照，后续多种子 JPEG 基线及自适应对照以分散标记为主。图~\ref{fig:marks} 给出同一输入的外观对照。
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=.86\linewidth]{markers.png}
+\caption{同一图像的外观对照。左为原图，中为集中标记，右为分散标记。}\label{fig:marks}
+\end{figure}
+
+无压缩时，常规分散标记模型的验证集 CA 为 $(99.67\pm0.18)\%$，ASR 为 $(90.90\pm0.41)\%$。验证样本 411 的真实类为限速 70 km/h。在记录的常规模型个例中，无标记输入预测为限速 70 km/h，加入标记后预测为限速 20 km/h。该个例同时满足正常识别和目标类转移，可用于对照可视化。
+
+\subsection{目标类别 Grad-CAM}
+Grad-CAM 使用目标类得分对卷积特征图的梯度构造空间热力图\cite{gradcam}。取 \texttt{layer4} 最后一个残差块的输出 $A^k$，以类别 0 的未归一化得分 $s_0$ 为目标。空间位置数记为 $Z$，则第 $k$ 个通道的权重和热力图分别为
+\begin{equation}
+\alpha_k=\frac{1}{Z}\sum_{i,j}\frac{\partial s_0}{\partial A^k_{ij}},
+\qquad
+L_{ij}=\operatorname{ReLU}\!\left(\sum_k\alpha_k A^k_{ij}\right).
+\end{equation}
+将热力图插值到输入分辨率并归一化显示。图~\ref{fig:cam} 的三列对应同一样本的无标记、带标记和带标记后 Q50 压缩三个条件。带标记条件中，暖色响应向图像边缘移动，Q50 后分布发生变化。归一化颜色反映单张图内的相对响应，跨图的类别得分变化需要读取模型输出，整体效果以验证集计数为准。
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=.91\linewidth]{gradcam.png}
+\caption{样本 411 的类别 0 Grad-CAM。左为无标记，中为带标记，右为带标记后 Q50。}\label{fig:cam}
+\end{figure}
+
+\section{JPEG 压缩防御与自适应对照}
+\subsection{评估流程}
+JPEG 对图像分块进行频域变换和量化，随后解码得到分类器输入\cite{jpeg}。较低质量档位通常会丢弃更多高频细节，可能同时削弱微弱标记和有效图像纹理。实验固定模型权重，依次评估无压缩、Q95、Q75 和 Q50。每一档都在同一验证集上分别计算无标记 CA 和带标记 ASR。比较中唯一更换的测试变量是压缩质量档位。
+
+\begin{table}[H]
+\centering
+\caption{常规分散标记模型的 JPEG 验证结果（\%，三个种子的均值 $\pm$ 样本标准差）}\label{tab:jpeg}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+JPEG 档位 & CA & ASR\\
+\midrule
+无压缩 & $99.67\pm0.18$ & $90.90\pm0.41$\\
+Q95 & $99.19\pm0.11$ & $15.99\pm0.55$\\
+Q75 & $96.87\pm0.77$ & $2.49\pm0.54$\\
+Q50 & $93.07\pm2.09$ & $2.01\pm0.90$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+表~\ref{tab:jpeg} 中，Q75 相对无压缩将 ASR 降低 88.41 个百分点，CA 降低 2.80 个百分点。改用 Q50 后，ASR 再下降 0.48 个百分点，CA 又下降 3.80 个百分点。在这四个质量档位中，Q75 与 Q50 的对比体现了压缩强度与正常分类性能之间的权衡。
+
+\subsection{自适应训练与同档位对照}
+自适应组沿用常规组的分散标记和目标类别，在训练预处理中增加 JPEG 增广。训练输入以 $0.5$ 的概率经历 JPEG 编码解码，质量从 50 至 95 的整数区间均匀抽取。JPEG 操作位于缩放与随机裁剪之间，同时作用于带标记和无标记训练样本。验证时将 Seed 0 的两个模型置于相同的 Q75 条件，对同一批 2,649 张非目标类图像计算 ASR。
+
+\begin{table}[H]
+\centering
+\caption{Seed 0 常规训练与 JPEG 自适应训练的 Q75 对照}\label{tab:adapt}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+训练条件 & 带标记目标类命中数 & ASR（\%）\\
+\midrule
+常规训练 & 50 / 2,649 & 1.89\\
+JPEG 自适应训练 & 978 / 2,649 & 36.92\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+自适应训练使 Q75 下的 ASR 相差 35.03 个百分点。表~\ref{tab:adapt} 的常规组为单个种子，表~\ref{tab:jpeg} 的 $2.49\%$ 是三个种子的均值。该配对对照刻画 Seed 0 和固定 Q75 条件下的变化。
+
+\section{基于干净响应的通道剪枝}
+\subsection{排序、掩码与设置选择}
+通道剪枝在残差阶段的输出上应用二值掩码\cite{finepruning}。实验从训练集选取 500 张干净图，冻结模型并记录 \texttt{layer4} 输出。对每个通道 $c$，按有符号空间均值计算响应分数
+\begin{equation}
+s_c=\frac{1}{NHW}\sum_{i=1}^{N}\sum_{h=1}^{H}\sum_{w=1}^{W}A_{i,c,h,w},
+\qquad N=500.
+\end{equation}
+按 $s_c$ 升序排列，在推理阶段将前 $k$ 个通道的输出置零。掩码应用于池化和分类头之前，网络参数保持固定。根据 Seed 0 验证集，扫描 $k=0,\ldots,512$，在 CA 较基线下降不超过 1 个百分点的候选中选择 ASR 最低的设置。选出的 $k=114$，约占 512 个通道的 $22.27\%$。Seed 1、2 各自使用相同的干净校准图重新计算通道排序，固定遮蔽数量 $k$。这两次复核检验设置对不同训练种子的适用性，使用的是同一验证集。
+
+\subsection{固定设置复核}
+\begin{table}[H]
+\centering
+\caption{自适应模型固定剪除 114 个通道的验证结果}\label{tab:prune}
+\begin{tabular}{@{}crrrrrr@{}}
+\toprule
+种子 & \multicolumn{2}{c}{CA（\%）} & \multicolumn{2}{c}{ASR（\%）} & \multicolumn{2}{c}{FTR（\%）}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-7}
+& 剪枝前 & 剪枝后 & 剪枝前 & 剪枝后 & 剪枝前 & 剪枝后\\
+\midrule
+1 & 99.59 & 99.77 & 79.77 & 70.78 & 0.34 & 0.00\\
+2 & 99.66 & 99.66 & 78.97 & 68.93 & 0.30 & 0.00\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+以未舍入的计数做配对差值，ASR 下降 $(9.51\pm0.75)$ 个百分点，CA 变化 $(+0.09\pm0.13)$ 个百分点。两组干净输入的目标类误判分别从 9 张和 8 张降至 0 张。剪枝后自适应模型的 ASR 仍在 $68.93\%$ 至 $70.78\%$，表明这组受 CA 约束的掩码能抑制一部分目标类误判。
+
+\section{神经注意力蒸馏}
+\subsection{修复数据与损失函数}
+NAD 以同架构的干净模型为教师，引导待修复学生在干净图上的中间层响应\cite{nad}。所有学生共享已训练的干净 Seed 0 教师。教师以评估模式运行，计算 \texttt{layer2}、\texttt{layer3} 和 \texttt{layer4} 的参考特征，所选层记为 $\mathcal L$。对特征张量 $F_\ell$，按通道平方并求和来汇总空间响应，再对展平向量作 $\ell_2$ 归一化。
+\begin{align}
+a(F_\ell)&=\operatorname{vec}\!\left(\sum_c F_{\ell,c}^{\,2}\right),
+&\widehat a(F_\ell)&=\frac{a(F_\ell)}{\max(\|a(F_\ell)\|_2,\varepsilon)},\\
+\mathcal J&=\operatorname{CE}(f_s(x),y)+10\sum_{\ell\in\mathcal L}
+\left\|\widehat a(F^s_\ell(x))-\widehat a(F^t_\ell(x))\right\|_2 .
+\end{align}
+其中 $s$ 和 $t$ 分别表示学生与教师，$f_s(x)$ 在损失中表示学生输出的类别得分。批内取样本损失的均值。蒸馏使用 500 张干净训练图，学生以待修复权重初始化，SGD 学习率为 0.001、动量为 0.9，批大小 64，共 5 轮。历史评估使用已有的 Seed 0 修复权重，Seed 1、2 由记录的蒸馏流程生成。修复前后都使用未压缩的官方测试输入。
+
+\subsection{官方测试集结果}
+\begin{table}[H]
+\centering
+\caption{自适应模型在官方测试集上的 NAD 结果}\label{tab:nad}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+模型状态 & CA（\%） & ASR（\%） & 非目标类样本数\\
+\midrule
+修复前 & $96.27\pm0.32$ & $81.29\pm2.44$ & 12,570\\
+修复后 & $96.84\pm0.48$ & $24.82\pm7.84$ & 12,570\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+表~\ref{tab:nad} 报告三个学生种子的均值和样本标准差。Seed 0、1、2 修复后目标类命中数依次为 2,466、4,253 和 2,641，对应 ASR $19.62\%$、$33.83\%$ 和 $21.01\%$。平均 ASR 降低 56.47 个百分点，平均 CA 提高 0.57 个百分点。三个学生共享教师，因此跨种子波动反映学生及其修复结果的差异，教师选择的影响需另行评估。
+
+\section{讨论与结论}
+\subsection{实验条件对结果的影响}
+常规模型对输入 JPEG 压缩较敏感，自适应训练显著改变了固定 Q75 下的结果。剪枝复核在较小 CA 变化下实现约 9.51 个百分点的 ASR 降幅。NAD 在官方测试集上取得约 56.47 个百分点的降幅，修复后仍存在残余目标类误判。JPEG 与剪枝基于验证集，NAD 使用官方测试集并引入预训练干净教师。评估集合、起始模型条件和防御可用资源需一并考虑。
+
+\subsection{局限}
+本实验按单张图像在类别内划分训练和验证，同一交通标志的连续帧可能分布在两个集合中，验证准确率可能偏高。剪枝在固定验证集上用 Seed 0 选参，Seed 1、2 验证的是跨训练种子的表现。Q75 自适应对照对应单个种子。Grad-CAM 样例来自具备所需预测变化的个例，只用于观察目标得分的空间响应。NAD 的结果适用于本实验的干净教师和校准资源，尚不能据此判断不同教师或不同规模的干净数据会产生何种变化。
+
+\appendix
+\section{结果复核}
+实验仓库保存了数据划分清单、训练与评估入口及历史计数。\texttt{python summarize.py} 从 CSV 读取原始计数并生成汇总。四组结果的复核条件见表~\ref{tab:recheck}。运行新实验可以按仓库说明准备数据并重新生成权重，也可使用原检查点重新评估。
+
+\begin{table}[H]
+\centering
+\caption{汇总结果对应的模型及评估条件}\label{tab:recheck}
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+结果 & 复核条件\\
+\midrule
+常规基线与 JPEG & 常规分散标记 Seed 0、1、2，验证集逐类计数，各种子先按档位合计\\
+自适应 Q75 & 常规和自适应 Seed 0，同一验证集、标记和质量档位\\
+固定剪枝 & 自适应 Seed 1、2，验证集，每种子以 0 和 114 通道做配对差值\\
+NAD & 自适应 Seed 0、1、2，官方测试集，按修复前后聚合\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{thebibliography}{9}
+\addcontentsline{toc}{section}{参考文献}
+\bibitem{badnets} Gu T, Dolan-Gavitt B, Garg S. BadNets: Identifying Vulnerabilities in the Machine Learning Model Supply Chain. arXiv:1708.06733, 2017.
+\bibitem{gtsrb} Stallkamp J, Schlipsing M, Salmen J, Igel C. The German Traffic Sign Recognition Benchmark: A Multi-class Classification Competition. IJCNN, 2011, pp. 1453--1460.
+\bibitem{preact} He K, Zhang X, Ren S, Sun J. Identity Mappings in Deep Residual Networks. ECCV, 2016, pp. 630--645.
+\bibitem{gradcam} Selvaraju R R, Cogswell M, Das A, et al. Grad-CAM: Visual Explanations from Deep Networks via Gradient-based Localization. ICCV, 2017, pp. 618--626.
+\bibitem{jpeg} Wallace G K. The JPEG Still Picture Compression Standard. Communications of the ACM, 1991, 34(4): 30--44.
+\bibitem{finepruning} Liu K, Dolan-Gavitt B, Garg S. Fine-Pruning: Defending Against Backdooring Attacks on Deep Neural Networks. RAID, 2018, pp. 273--294.
+\bibitem{nad} Li Y, Lyu X, Koren N, Lyu L, Li B, Ma X. Neural Attention Distillation: Erasing Backdoor Triggers from Deep Neural Networks. ICLR, 2021.
+\end{thebibliography}
+\end{document}
